@@ -1,6 +1,6 @@
 # Shouts Wake Sleepers
 
-An SKSE plugin for Skyrim Special Edition. Shout near someone asleep and they wake up and get out of bed. One word wakes the room, three words wake the house. They walk over to see what it was, look around, and their normal AI sends them back to bed.
+An SKSE plugin for Skyrim SE/AE. Shout near someone asleep and they wake up and get out of bed. One word wakes the room, three words wake the house. They walk over to see what it was, look around, and their normal AI sends them back to bed.
 
 - No ESP, no scripts. While someone investigates, a temporary invisible marker exists where you shouted.
 - Shout in the street, and people asleep in houses whose front door is within earshot come outside to look. Never from dungeons or jails, and never people hostile to you.
