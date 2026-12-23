@@ -1,0 +1,242 @@
+diff --git a/include/REL/ID.h b/include/REL/ID.h
+index 8d7f2be2..3a41d736 100644
+--- a/include/REL/ID.h
++++ b/include/REL/ID.h
+@@ -65,6 +65,7 @@ namespace REL
+         {
+             SSEv1,
+             SSEv2,
++            SSEv5,
+             VR
+         };
+ 
+@@ -153,6 +154,8 @@ namespace REL
+                     return _instance.load_file(a_filePath.data(), a_version, 1, false);
+                 case Format::SSEv2:
+                     return _instance.load_file(a_filePath.data(), a_version, 2, false);
++                case Format::SSEv5:
++                    return _instance.load_file(a_filePath.data(), a_version, 5, false);
+ #ifdef ENABLE_SKYRIM_VR
+                 case Format::VR:
+                     return _instance.load_csv(a_filePath.data(), a_version, false);
+@@ -224,6 +227,11 @@ namespace REL
+ 
+             inline void ignore(std::streamsize a_count) { _stream.ignore(a_count); }
+ 
++            inline void read_bytes(void *a_dst, std::size_t a_count)
++            {
++                _stream.read(static_cast<char *>(a_dst), static_cast<std::streamsize>(a_count));
++            }
++
+             template<class T>
+             inline void readin(T &a_val)
+             {
+@@ -249,10 +257,10 @@ namespace REL
+         class header_t
+         {
+         public:
+-            void read(istream_t &a_in, std::uint8_t a_formatVersion)
++            // a_format: the format number already read from the start of the file
++            void read(istream_t &a_in, std::int32_t a_format, std::uint8_t a_formatVersion)
+             {
+-                std::int32_t format{};
+-                a_in.readin(format);
++                const std::int32_t format = a_format;
+                 if (format != a_formatVersion) {
+                     stl::report_and_fail(
+                             std::format(
+@@ -324,6 +332,10 @@ namespace REL
+ 
+         bool load_file(stl::zwstring a_filename, Version a_version, std::uint8_t a_formatVersion, bool a_failOnError);
+ 
++        // Format 5 (Skyrim 1.7.99+): a fixed header, then one 32-bit offset per ID, indexed by ID (0 = no entry).
++        // It is converted to the same sorted id/offset table the older formats use.
++        bool load_v5(istream_t &a_in, stl::zwstring a_filename, Version a_version, bool a_failOnError);
++
+ #ifdef ENABLE_SKYRIM_VR
+         bool load_csv(stl::zwstring a_filename, Version a_version, bool a_failOnError);
+ #endif
+diff --git a/include/REL/Module.h b/include/REL/Module.h
+index 54a484c7..3918d8aa 100644
+--- a/include/REL/Module.h
++++ b/include/REL/Module.h
+@@ -169,6 +169,7 @@ namespace REL
+ 						_instance._runtime = Runtime::VR;
+ 						break;
+ 					case 6:
++					case 7:  // 1.7.99+ is AE too
+ 						_instance._runtime = Runtime::AE;
+ 						break;
+ 					default:
+@@ -340,6 +341,7 @@ namespace REL
+ 						_runtime = Runtime::VR;
+ 						break;
+ 					case 6:
++					case 7:  // 1.7.99+ is AE too
+ 						_runtime = Runtime::AE;
+ 						break;
+ 					default:
+diff --git a/include/SKSE/Interfaces.h b/include/SKSE/Interfaces.h
+index d4832130..f3d03a5a 100644
+--- a/include/SKSE/Interfaces.h
++++ b/include/SKSE/Interfaces.h
+@@ -390,6 +390,7 @@ namespace SKSE
+ 		constexpr void UsesAddressLibrary(bool a_value = true) noexcept { addressLibrary = a_value; }
+ 		constexpr void UsesSigScanning(bool a_value = true) noexcept { sigScanning = a_value; }
+ 		constexpr void UsesStructsPost629(bool a_value = true) noexcept { structsPost629 = a_value; }
++		constexpr void UsesAddressLibraryV5(bool a_value = true) noexcept { addressLibraryV5 = a_value; }
+ 
+ 		const std::uint32_t dataVersion{ kVersion };
+ 		std::uint32_t       pluginVersion = 0;
+@@ -397,7 +398,8 @@ namespace SKSE
+ 		char                author[256] = {};
+ 		char                supportEmail[252] = {};
+ 		bool                noStructUse : 1 = false;
+-		std::uint8_t        padding1 : 7 = 0;
++		bool                addressLibraryV5 : 1 = false;  // compatible with the address library format of 1.7.99+
++		std::uint8_t        padding1 : 6 = 0;
+ 		std::uint8_t        padding2 = 0;
+ 		std::uint16_t       padding3 = 0;
+ 		bool                addressLibrary: 1 = false;
+@@ -443,7 +445,10 @@ namespace SKSE
+ 	enum class StructCompatibility : std::uint32_t
+ 	{
+ 		Dependent = 0,
+-		Independent = 1
++		Independent = 1,
++		// SKSE's kVersionIndependentEx_AddressLibraryV5: the plugin reads the address library format of 1.7.99+.
++		// PluginDeclaration adds it by itself to every plugin that uses the address library.
++		AddressLibraryV5 = 1 << 1
+ 	};
+ 
+ 	struct PluginDeclaration
+@@ -631,7 +636,7 @@ namespace SKSE
+ 		static_assert(offsetof(PluginDeclarationInfo, MinimumSKSEVersion) == 0x348);
+ 
+ 		constexpr PluginDeclaration(PluginDeclarationInfo info) noexcept :
+-			_data(std::move(info)) {}
++			_data(WithAddressLibraryV5(info)) {}
+ 
+ 		[[nodiscard]] constexpr REL::Version GetVersion() const noexcept
+ 		{
+@@ -676,6 +681,23 @@ namespace SKSE
+ 			kVersion = 1,
+ 		};
+ 
++		// SKSE 2.3+ (Skyrim 1.7.99+) loads only plugins that declare the new address library format,
++		// which this library reads (REL::IDDatabase::load_v5).
++		static constexpr PluginDeclarationInfo WithAddressLibraryV5(const PluginDeclarationInfo& a_info) noexcept
++		{
++			const auto flags = static_cast<std::uint32_t>(a_info.StructCompatibility) |
++			                   (a_info.RuntimeCompatibility.UsesAddressLibrary() ? static_cast<std::uint32_t>(StructCompatibility::AddressLibraryV5) : 0u);
++			return PluginDeclarationInfo{
++				a_info.Version,
++				a_info.Name,
++				a_info.Author,
++				a_info.SupportEmail,
++				static_cast<StructCompatibility>(flags),
++				a_info.RuntimeCompatibility,
++				a_info.MinimumSKSEVersion
++			};
++		}
++
+ 		[[maybe_unused]] const std::uint32_t         _dataVersion{ kVersion };
+ 		[[maybe_unused]] const PluginDeclarationInfo _data;
+ 	};
+diff --git a/src/RE/V/VirtualMachine.cpp b/src/RE/V/VirtualMachine.cpp
+index 17bbde5e..ea02c4ce 100644
+--- a/src/RE/V/VirtualMachine.cpp
++++ b/src/RE/V/VirtualMachine.cpp
+@@ -11,7 +11,15 @@ namespace RE
+ 			VirtualMachine* VirtualMachine::GetSingleton()
+ 			{
+ 				auto vm = SkyrimVM::GetSingleton();
+-				return vm ? static_cast<VirtualMachine*>(vm->impl.get()) : nullptr;
++				if (!vm) {
++					return nullptr;
++				}
++				// Skyrim 1.7.99 inserted 0x10 bytes into SkyrimVM before impl, which moved it from 0x200 to 0x210.
++				if (!REL::Module::IsVR() && REL::Module::get().version() >= REL::Version(1, 7, 99, 0)) {
++					const auto& impl = *reinterpret_cast<const BSTSmartPointer<IVirtualMachine>*>(reinterpret_cast<std::uintptr_t>(vm) + 0x210);
++					return static_cast<VirtualMachine*>(impl.get());
++				}
++				return static_cast<VirtualMachine*>(vm->impl.get());
+ 			}
+ 		}
+ 	}
+diff --git a/src/REL/ID.cpp b/src/REL/ID.cpp
+index 8d6104a0..2c2bd1b2 100644
+--- a/src/REL/ID.cpp
++++ b/src/REL/ID.cpp
+@@ -97,8 +97,13 @@ namespace REL
+ 	{
+ 		try {
+ 			istream_t in(a_filename.data(), std::ios::in | std::ios::binary);
++			std::int32_t format{};
++			in.readin(format);
++			if (format == 5 && a_formatVersion >= 2) {
++				return load_v5(in, a_filename, a_version, a_failOnError);
++			}
+ 			header_t header;
+-			header.read(in, a_formatVersion);
++			header.read(in, format, a_formatVersion);
+ 			if (header.version() != a_version) {
+ 				return stl::report_and_error("version mismatch"sv, a_failOnError);
+ 			}
+@@ -132,6 +137,56 @@ namespace REL
+ 		return true;
+ 	}
+ 
++	bool IDDatabase::load_v5(istream_t& a_in, stl::zwstring a_filename, Version a_version, bool a_failOnError)
++	{
++		// Header after the format number: version[4], name[64], pointer size, data format, offset count.
++		std::uint32_t version[4]{};
++		a_in.readin(version);
++		a_in.ignore(64);
++		[[maybe_unused]] const auto pointerSize = a_in.readout<std::int32_t>();
++		[[maybe_unused]] const auto dataFormat = a_in.readout<std::int32_t>();
++		const auto                  offsetCount = a_in.readout<std::int32_t>();
++
++		Version fileVersion;
++		for (std::size_t i = 0; i < std::extent_v<decltype(version)>; ++i) {
++			fileVersion[i] = static_cast<std::uint16_t>(version[i]);
++		}
++		if (fileVersion != a_version) {
++			return stl::report_and_error("version mismatch"sv, a_failOnError);
++		}
++		if (offsetCount <= 0) {
++			return stl::report_and_error(
++				std::format(
++					"Address library file has no entries: {}"sv,
++					stl::utf16_to_utf8(a_filename).value_or("<unknown filename>"s)),
++				a_failOnError);
++		}
++
++		std::vector<std::uint32_t> offsets(static_cast<std::size_t>(offsetCount));
++		a_in.read_bytes(offsets.data(), offsets.size() * sizeof(std::uint32_t));
++
++		const auto count = static_cast<std::size_t>(std::count_if(offsets.begin(), offsets.end(), [](std::uint32_t a_offset) { return a_offset != 0; }));
++
++		auto mapname = L"CommonLibSSEOffsets-v5-"s;
++		mapname += a_version.wstring();
++		const auto byteSize = count * sizeof(mapping_t);
++		if (_mmap.open(mapname, byteSize)) {
++			_id2offset = { static_cast<mapping_t*>(_mmap.data()), count };
++		} else if (_mmap.create(mapname, byteSize)) {
++			_id2offset = { static_cast<mapping_t*>(_mmap.data()), count };
++			std::size_t next = 0;
++			for (std::size_t id = 0; id < offsets.size(); ++id) {
++				if (offsets[id] != 0) {
++					_id2offset[next++] = { static_cast<std::uint64_t>(id), static_cast<std::uint64_t>(offsets[id]) };
++				}
++			}
++		} else {
++			return stl::report_and_error("failed to create shared mapping"sv, a_failOnError);
++		}
++
++		return true;
++	}
++
+ #ifdef ENABLE_SKYRIM_VR
+ 	bool IDDatabase::load_csv(stl::zwstring a_filename, Version a_version, bool a_failOnError)
+ 	{
