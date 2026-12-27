@@ -8,6 +8,7 @@
 #include <spdlog/sinks/basic_file_sink.h>
 
 #include <algorithm>
+#include <functional>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -21,7 +22,7 @@
 #include <Windows.h>
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 0, 0 },
+	.Version = REL::Version{ 1, 0, 1, 0 },
 	.Name = "ShoutsWakeSleepers",
 	.Author = "A.V.G.V.S",
 	.RuntimeCompatibility = SKSE::VersionIndependence::AddressLibrary);
@@ -436,22 +437,47 @@ namespace
 		RE::ObjectRefHandle door;  // set = asleep behind this door
 	};
 
+	// Not TES::ForEachReferenceInRange: it reads TES::worldSpace where Skyrim 1.5.97 has it. On 1.6 that is 8 bytes further,
+	// and what it finds there instead crashes the game. The cells come before that point and are in the same place on both.
+	void ForEachOutdoorReferenceInRange(const RE::Actor* a_center, float a_radius, const std::function<void(RE::TESObjectREFR*)>& a_function)
+	{
+		const auto origin = a_center->GetPosition();
+		const auto visit = [&](const RE::TESObjectCELL* a_cell) {
+			a_cell->ForEachReferenceInRange(origin, a_radius, [&](RE::TESObjectREFR* a_ref) {
+				a_function(a_ref);
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		};
+		const auto tes = RE::TES::GetSingleton();
+		const auto length = tes && tes->gridCells ? tes->gridCells->length : 0;
+		for (std::uint32_t x = 0; x < length; ++x) {
+			for (std::uint32_t y = 0; y < length; ++y) {
+				if (const auto cell = tes->gridCells->GetCell(x, y); cell && cell->IsAttached()) {
+					visit(cell);
+				}
+			}
+		}
+		// Persistent objects are kept in a cell of the world itself
+		const auto world = a_center->GetWorldspace();
+		if (const auto cell = world ? world->GetSkyCell() : nullptr) {
+			visit(cell);
+		}
+	}
+
 	void FindSleepersIndoors(RE::Actor* a_shouter, float a_radius, std::vector<Listener>& a_result)
 	{
-		const auto tes = RE::TES::GetSingleton();
 		const auto lists = RE::ProcessLists::GetSingleton();
 		const auto here = a_shouter->GetParentCell();
-		if (!tes || !lists || !here || here->IsInteriorCell()) {
+		if (!lists || !here || here->IsInteriorCell()) {
 			return;
 		}
 
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> doors;
-		tes->ForEachReferenceInRange(a_shouter, a_radius, [&](RE::TESObjectREFR* a_ref) {
-			const auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
+		ForEachOutdoorReferenceInRange(a_shouter, a_radius, [&](RE::TESObjectREFR* a_ref) {
+			const auto base = a_ref->GetBaseObject();
 			if (base && base->Is(RE::FormType::Door) && !a_ref->IsDisabled() && a_ref->Is3DLoaded()) {
 				doors.emplace_back(a_ref);
 			}
-			return RE::BSContainer::ForEachResult::kContinue;
 		});
 
 		const auto                                                     origin = a_shouter->GetPosition();
@@ -617,7 +643,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetUpLog();
-	SKSE::log::info("Shouts Wake Sleepers 1.0.0, game {}", a_skse->RuntimeVersion().string());
+	SKSE::log::info("Shouts Wake Sleepers 1.0.1, game {}", a_skse->RuntimeVersion().string());
 	LoadSettings();
 	return SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
 }
