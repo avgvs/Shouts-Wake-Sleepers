@@ -57,7 +57,7 @@ index 8d7f2be2..3a41d736 100644
          bool load_csv(stl::zwstring a_filename, Version a_version, bool a_failOnError);
  #endif
 diff --git a/include/REL/Module.h b/include/REL/Module.h
-index 54a484c7..3918d8aa 100644
+index 54a484c7..95a5a5f4 100644
 --- a/include/REL/Module.h
 +++ b/include/REL/Module.h
 @@ -169,6 +169,7 @@ namespace REL
@@ -68,7 +68,24 @@ index 54a484c7..3918d8aa 100644
  						_instance._runtime = Runtime::AE;
  						break;
  					default:
-@@ -340,6 +341,7 @@ namespace REL
+@@ -295,6 +296,16 @@ namespace REL
+ 				}
+ 			}
+ 			_filePath = _filename;
++			if (!moduleHandle) {
++				// Named by SKSE_RUNTIME, or renamed: the running program is the game
++				std::wstring path(32768, L'\0');
++				path.resize(REX::W32::GetModuleFileNameW(nullptr, path.data(), static_cast<std::uint32_t>(path.size())));
++				if (!path.empty()) {
++					moduleHandle = REX::W32::GetModuleHandleW(nullptr);
++					_filename = std::filesystem::path(path).filename().wstring();
++					_filePath = path;
++				}
++			}
+ 			if (!moduleHandle) {
+ 				stl::report_and_fail(
+ 						std::format(
+@@ -340,6 +351,7 @@ namespace REL
  						_runtime = Runtime::VR;
  						break;
  					case 6:

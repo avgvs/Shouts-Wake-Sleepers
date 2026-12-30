@@ -22,7 +22,7 @@
 #include <Windows.h>
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 1, 0 },
+	.Version = REL::Version{ 1, 0, 2, 0 },
 	.Name = "ShoutsWakeSleepers",
 	.Author = "A.V.G.V.S",
 	.RuntimeCompatibility = SKSE::VersionIndependence::AddressLibrary);
@@ -643,7 +643,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetUpLog();
-	SKSE::log::info("Shouts Wake Sleepers 1.0.1, game {}", a_skse->RuntimeVersion().string());
+	SKSE::log::info("Shouts Wake Sleepers 1.0.2, game {}", a_skse->RuntimeVersion().string());
 	LoadSettings();
 	return SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
 }
